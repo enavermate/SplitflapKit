@@ -19,6 +19,7 @@
     "In SwiftUI use Splitflap(text) with the splitflap\u2026 modifiers; in UIKit use SplitflapView and set text to animate",
     "The flip transition needs the colour under the text: .flip(surface: .black); reel and roll take a direction",
     "cellWidth is .natural (reel and roll only) or .uniform; without it flip and scramble keep each letter near its own width",
+    "For many words that rarely change use SplitflapText (a Text with a board only while it turns) rather than a Splitflap for each",
     "Durations are in seconds (duration 0.65, stagger 0.04), not milliseconds"
   ]
 }

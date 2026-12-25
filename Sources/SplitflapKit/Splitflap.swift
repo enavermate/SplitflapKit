@@ -3,28 +3,33 @@ import SplitflapPlanner
 import SwiftUI
 import UIKit
 
-/// Everything a board takes besides its text; set through the `splitflap…` modifiers and inherited
-/// by every `Splitflap` below them.
 /// Every setting the `splitflap…` modifiers write, read by each ``Splitflap`` below them. The
 /// properties mean what the same-named ones on ``SplitflapView`` mean.
 public struct SplitflapConfiguration {
     public var transition: SplitflapViewTransition = .reel()
     public var cellWidth: SplitflapCellWidth?
+    var standsOnText = false
     public var duration: TimeInterval = defaultDurationMs / 1000
     public var stagger: TimeInterval = defaultStaggerMs / 1000
+    public var maxTotalStagger: TimeInterval?
     public var staggerOrder: StaggerOrder = .ltr
     public var alphabet: AlphabetOption = .auto
     public var seed = 1
     public var isLoading = false
     public var loadingLength: LoadingLength?
+    public var loadingWords: [String] = []
+    public var loadingWordDuration: TimeInterval?
     public var contentKey: AnyHashable?
     public var reduceMotion: SplitflapReduceMotion = .system
     public var animatesOnAppear = true
+    public var startingText: String?
     public var font: UIFont = .systemFont(ofSize: 17)
     public var color: UIColor = .label
     public var letterSpacing: CGFloat = 0
     public var lineHeight: CGFloat?
     public var usesTabularDigits = true
+    /// The font follows Dynamic Type.
+    public var scalesFont = true
     public var onTransitionStart: ((String) -> Void)?
     public var onTransitionEnd: ((String, Bool) -> Void)?
 
@@ -64,21 +69,42 @@ extension SplitflapViewTransition {
 public struct Splitflap: View {
     private let text: String
     @Environment(\.splitflap) private var configuration
+    @Environment(\.multilineTextAlignment) private var alignment
 
     public init(_ text: String) {
         self.text = text
     }
 
     public var body: some View {
-        Board(text: text, configuration: configuration)
+        still(Board(text: text, configuration: configuration, startingAnchor: anchor(alignment)))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text))
+    }
+}
+
+/// An animation around a board (a fade while it loads) animates its frame too, and a frame still
+/// narrower than the text would end it in "…" and cut the turn short. The board takes its new size
+/// at once, as its letters do the moving; the group around it keeps its travel across the screen.
+@ViewBuilder private func still(_ board: Board) -> some View {
+    if #available(iOS 17.0, *) {
+        board.transaction { $0.animation = nil }.geometryGroup()
+    } else {
+        board
+    }
+}
+
+private func anchor(_ alignment: TextAlignment) -> CGFloat {
+    switch alignment {
+    case .leading: return 0
+    case .center: return 0.5
+    case .trailing: return 1
     }
 }
 
 private struct Board: UIViewRepresentable {
     let text: String
     let configuration: SplitflapConfiguration
+    let startingAnchor: CGFloat
 
     func makeUIView(context: Context) -> SplitflapView {
         let view = SplitflapView(frame: .zero)
@@ -105,18 +131,25 @@ private struct Board: UIViewRepresentable {
         view.letterSpacing = c.letterSpacing
         view.lineHeight = c.lineHeight
         view.usesTabularDigits = c.usesTabularDigits
+        view.adjustsFontForContentSizeCategory = c.scalesFont
         view.reduceMotion = c.reduceMotion
         view.animatesOnAppear = c.animatesOnAppear
+        view.startingText = c.startingText
+        view.startingAnchor = startingAnchor
         view.onTransitionStart = c.onTransitionStart
         view.onTransitionEnd = c.onTransitionEnd
         view.transition = c.transition
         view.cellWidth = c.cellWidth
+        view.standsOnText = c.standsOnText
         view.duration = c.duration
         view.stagger = c.stagger
+        view.maxTotalStagger = c.maxTotalStagger
         view.staggerOrder = c.staggerOrder
         view.alphabet = c.alphabet
         view.seed = c.seed
         view.loadingLength = c.loadingLength
+        view.loadingWords = c.loadingWords
+        view.loadingWordDuration = c.loadingWordDuration
         view.contentKey = c.contentKey
         view.isLoading = c.isLoading
         view.text = text
@@ -124,7 +157,7 @@ private struct Board: UIViewRepresentable {
 }
 
 extension View {
-    private func splitflap(_ change: @escaping (inout SplitflapConfiguration) -> Void) -> some View {
+    func splitflap(_ change: @escaping (inout SplitflapConfiguration) -> Void) -> some View {
         transformEnvironment(\.splitflap, transform: change)
     }
 
@@ -139,15 +172,18 @@ extension View {
         splitflap { $0.cellWidth = cellWidth }
     }
 
-    /// Seconds one cell takes, seconds between consecutive changed cells, and the order they start in.
+    /// Seconds one cell takes, seconds between consecutive changed cells, the longest the last of them
+    /// may wait (a long change then takes a shorter `stagger`), and the order they start in.
     public func splitflapTiming(
         duration: TimeInterval = defaultDurationMs / 1000,
         stagger: TimeInterval = defaultStaggerMs / 1000,
+        maxTotalStagger: TimeInterval? = nil,
         order: StaggerOrder = .ltr
     ) -> some View {
         splitflap {
             $0.duration = duration
             $0.stagger = stagger
+            $0.maxTotalStagger = maxTotalStagger
             $0.staggerOrder = order
         }
     }
@@ -168,6 +204,22 @@ extension View {
         splitflap {
             $0.isLoading = isLoading
             $0.loadingLength = length
+            $0.loadingWords = []
+            $0.loadingWordDuration = nil
+        }
+    }
+
+    /// Turns through your own words while `isLoading`, in their order and from the first, each shown
+    /// for `every` seconds; the real text then lands from the one on screen. Without any words it loops
+    /// random ones.
+    public func splitflapLoading(
+        _ isLoading: Bool, words: [String], every duration: TimeInterval = loadingOwnWordMs / 1000
+    ) -> some View {
+        splitflap {
+            $0.isLoading = isLoading
+            $0.loadingLength = nil
+            $0.loadingWords = words
+            $0.loadingWordDuration = words.isEmpty ? nil : duration
         }
     }
 
@@ -185,6 +237,17 @@ extension View {
     /// False shows the first text — and the first after the content key changes — at once.
     public func splitflapAnimatesOnAppear(_ animates: Bool) -> some View {
         splitflap { $0.animatesOnAppear = animates }
+    }
+
+    /// The text the first show turns from — and the first after the content key changes — instead of an
+    /// empty board. A narrower or wider one is held by the `multilineTextAlignment` around it.
+    public func splitflapStartingText(_ text: String?) -> some View {
+        splitflap { $0.startingText = text }
+    }
+
+    /// False keeps the font at its own size whatever Dynamic Type is set to.
+    public func splitflapScalesFont(_ scales: Bool) -> some View {
+        splitflap { $0.scalesFont = scales }
     }
 
     /// The font the glyphs are drawn in; scaled with Dynamic Type.

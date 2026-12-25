@@ -13,18 +13,23 @@ public enum SplitflapCellWidth: String, Sendable, CaseIterable {
     case uniform
 }
 
-/// The modes the view measures in: the public two, and `tiered`, flip's and scramble's default.
+/// The modes the view measures in: the public two, `tiered`, flip's and scramble's default, and
+/// `text`, where every cell stands from the first frame in the place its letter has in the text.
 enum CellMode: Equatable {
     case natural
+    case text
     case tiered
     case uniform
+
+    /// Cells with room to spare around their glyphs.
+    var isSteady: Bool { self == .tiered || self == .uniform }
 }
 
 /// What the view measured for one text: where every glyph sits, as a `UILabel` would place it.
 struct Measured: Equatable {
     var cellWidths: [CGFloat] = []
     var lineHeight: CGFloat = 0
-    /// `uniform` and `tiered`: the width the atlas centres every glyph in; 0 otherwise.
+    /// The width the atlas centres every glyph in; 0 for `natural`, which does not.
     var centreWidth: CGFloat = 0
 
     var total: CGFloat { cellWidths.reduce(0, +) }
@@ -79,19 +84,26 @@ enum Measure {
         glyph.isEmpty ? 0 : (glyph as NSString).size(withAttributes: attributes).width
     }
 
+    /// A kern of 0 is not the default: it turns the font's own kerning off.
+    static func textAttributes(_ font: UIFont, letterSpacing: CGFloat) -> [NSAttributedString.Key: Any] {
+        letterSpacing == 0 ? [.font: font] : [.font: font, .kern: letterSpacing]
+    }
+
     static func measure(
         glyphs: [String], text: String, mode: CellMode,
-        font: UIFont, letterSpacing: CGFloat, lineHeight: CGFloat?
+        font: UIFont, letterSpacing: CGFloat, lineHeight: CGFloat?, scale: CGFloat
     ) -> Measured {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .kern: letterSpacing]
+        let attributes = textAttributes(font, letterSpacing: letterSpacing)
         var measured = Measured()
         // A reference glyph keeps the line height stable across texts and defined for an empty one.
         measured.lineHeight = lineHeight ?? ceil(("H" as NSString).size(withAttributes: attributes).height)
-        let own = glyphs.map { width($0, attributes) }
         switch mode {
-        case .natural:
-            measured.cellWidths = own
+        case .natural, .text:
+            measured.cellWidths = placed(glyphs, attributes, scale: scale)
+            // The atlas widens it to its widest glyph; one value for every word shares one atlas.
+            if mode == .text { measured.centreWidth = 1 }
         case .tiered, .uniform:
+            let own = glyphs.map { width($0, attributes) }
             let alphabetGlyphs = widthGlyphs(text)
             let key = "\(alphabetGlyphs)\u{0}\(font.fontName)\u{0}\(font.pointSize)\u{0}\(font.fontDescriptor.fontAttributes.description.hashValue)\u{0}\(letterSpacing)"
             var alphabet = alphabetWidths[key] ?? []
@@ -110,6 +122,30 @@ enum Measure {
             )
         }
         return measured
+    }
+
+    /// Widths that start every glyph on the pixel where a line of text starts it. Measured one by one
+    /// they lose the kerning between them, and "Tomate" came out 2 pt wider than its label.
+    private static func placed(
+        _ glyphs: [String], _ attributes: [NSAttributedString.Key: Any], scale: CGFloat
+    ) -> [CGFloat] {
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(string: glyphs.joined(), attributes: attributes)
+        )
+        var widths: [CGFloat] = []
+        var index = 0
+        var edge: CGFloat = 0
+        for (i, glyph) in glyphs.enumerated() {
+            index += glyph.utf16.count
+            // The line as a whole is rounded up, as a label's is.
+            let next =
+                i + 1 < glyphs.count
+                ? (CTLineGetOffsetForStringIndex(line, index, nil) * scale).rounded() / scale
+                : ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * scale - 0.05) / scale
+            widths.append(max(0, next - edge))
+            edge = max(edge, next)
+        }
+        return widths
     }
 
     /// How many glyphs fit before a trailing "…" in `available` points, or nil when all of them fit.

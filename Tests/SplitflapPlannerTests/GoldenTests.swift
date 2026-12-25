@@ -37,7 +37,9 @@ final class GoldenTests: XCTestCase {
             direction: (o["direction"] as? String).flatMap(Direction.init),
             alphabet: alphabet(o["alphabet"]),
             seed: (o["seed"] as? NSNumber)?.intValue,
-            instant: o["instant"] as? Bool ?? false
+            instant: o["instant"] as? Bool ?? false,
+            maxTotalStagger: (o["maxTotalStagger"] as? NSNumber)?.doubleValue,
+            startingText: o["startingText"] as? String
         )
     }
 
@@ -83,7 +85,7 @@ final class GoldenTests: XCTestCase {
     func testPlannerScenarios() throws {
         let golden = try fixture("planner")
         let scenarios = golden["scenarios"] as! [[String: Any]]
-        XCTAssertEqual(scenarios.count, 131)
+        XCTAssertEqual(scenarios.count, 137)
         for scenario in scenarios {
             let name = scenario["name"] as! String
             let steps = scenario["steps"] as! [[String: Any]]
@@ -104,6 +106,7 @@ final class GoldenTests: XCTestCase {
                 XCTAssertEqual(result.plan.transition, expectedPlan.transition, at)
                 XCTAssertEqual(result.plan.totalMs, expectedPlan.totalMs, at)
                 XCTAssertEqual(result.plan.loop, expectedPlan.loop, at)
+                XCTAssertEqual(result.plan.fresh, expectedPlan.fresh, at)
                 XCTAssertEqual(result.plan.cells.count, expectedPlan.cells.count, "\(at) cells")
                 for (a, e) in zip(result.plan.cells, expectedPlan.cells) { check(a, e, "\(at) cell \(e.i)") }
                 XCTAssertEqual(result.board.revision, expectedBoard.revision, at)

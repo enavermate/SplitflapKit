@@ -16,6 +16,8 @@ final class GlyphAtlas {
     let tileHeight: CGFloat
     /// Tile width, in points, padding included.
     let tileWidth: CGFloat
+    /// The width a centred atlas centres its glyphs in: `centreWidth`, or its widest glyph if wider.
+    let contentWidth: CGFloat
     /// Transparent space left of every glyph, so overhangs (italics) are not cut.
     let padding: CGFloat
 
@@ -119,6 +121,7 @@ final class GlyphAtlas {
         let content = max(widest, centreWidth)
         let tileWidth = ceil(content) + 2 * padding
         self.tileWidth = tileWidth
+        contentWidth = content
 
         let perRow = max(1, Int(floor(Self.maxRowWidth / tileWidth)))
         let rows = (ordered.count + perRow - 1) / perRow
@@ -138,7 +141,9 @@ final class GlyphAtlas {
                 let x = CGFloat(index % perRow) * tileWidth
                 let y = CGFloat(index / perRow) * tileHeight
                 if !glyph.isEmpty {
-                    let inset = centreWidth > 0 ? (content - (advances[glyph] ?? 0)) / 2 : 0
+                    // On a whole pixel, as the cell's bounds are: the two cancel out and the glyph stays sharp.
+                    let inset =
+                        centreWidth > 0 ? ((content - (advances[glyph] ?? 0)) / 2 * scale).rounded() / scale : 0
                     (glyph as NSString).draw(at: CGPoint(x: x + padding + inset, y: y + topOffset), withAttributes: attributes)
                 }
                 let rect = CGRect(

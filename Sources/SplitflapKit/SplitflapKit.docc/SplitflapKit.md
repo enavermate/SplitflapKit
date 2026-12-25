@@ -24,6 +24,7 @@ Type, Reduce Motion and VoiceOver.
 ### SwiftUI
 
 - ``Splitflap``
+- ``SplitflapText``
 - ``SplitflapConfiguration``
 
 ### UIKit

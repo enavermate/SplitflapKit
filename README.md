@@ -33,7 +33,10 @@ Splitflap(gate)
 - ⚡ **Core Animation** — every glyph is rasterised once into an atlas and every change is baked into
   keyframes, so the motion runs in the render server, not in your code
 - 🔁 **Interruptible** — a new text mid-flight continues from where every cell is, without a jump
-- ⏳ **Loading built in** — random words spin while data loads, then the real text lands
+- ⏳ **Loading built in** — random words spin while data loads, or your own turn one into another, then
+  the real text lands
+- 📝 **Plain text that turns** — `SplitflapText` is a `Text` with a board over it only while it
+  changes, for screens where any of many words may
 - ♿ **Accessible** — one static-text element with the full text, Dynamic Type and Reduce Motion
 - 📐 **Lays out like a label** — intrinsic size of a one-line `UILabel` in the same font, `…` when
   narrower
@@ -50,7 +53,7 @@ https://github.com/enavermate/SplitflapKit
 or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.5.3")
+.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.6.0")
 ```
 
 iOS and iPadOS 15 or later, and Mac Catalyst 15 or later.
@@ -85,6 +88,55 @@ board.transition = .roll()
 view.addSubview(board) // Auto Layout: it has an intrinsic size, like a label
 
 board.text = "LISBOA"
+```
+
+## 🎚️ From minimal to full
+
+The same board three times: the least it needs, what an app usually sets, and every setting at once.
+
+**Minimal**
+
+```swift
+Splitflap(level)
+```
+
+**Everyday** — a level from A1 to C2 that never moves sideways and does not animate when the screen opens
+
+```swift
+Splitflap(level)
+    .splitflapTransition(.reel())
+    .splitflapCellWidth(.uniform)
+    .splitflapTiming(duration: 0.5, stagger: 0.03)
+    .splitflapAnimatesOnAppear(false)
+    .splitflapFont(size: 24, weight: .bold)
+    .splitflapColor(.white)
+```
+
+**Full**
+
+```swift
+Splitflap(level)
+    // How a letter changes: .reel(), .roll(), .flip(surface:) or .scramble
+    .splitflapTransition(.reel(direction: .auto))
+    .splitflapCellWidth(.uniform)
+    .splitflapAlphabet(.script(.latin))
+    // How long it takes, in seconds
+    .splitflapTiming(duration: 0.65, stagger: 0.04, maxTotalStagger: 0.4, order: .ltr)
+    .splitflapSeed(7)
+    // The first show, and a reused list row
+    .splitflapStartingText("A1")
+    .splitflapContentKey(userID)
+    // While the text is not known yet; `length: .cells(2)` instead of `words:` for random ones
+    .splitflapLoading(isLoading, words: ["A1", "B1", "C1"], every: 1.2)
+    // The letters
+    .splitflapFont(size: 24, weight: .bold)
+    .splitflapColor(.white)
+    .splitflapLetterSpacing(0)
+    .splitflapTabularDigits(true)
+    .splitflapScalesFont(true)
+    .splitflapReduceMotion(.system)
+    .onSplitflapTransitionStart { text in print("started", text) }
+    .onSplitflapTransitionEnd { text, interrupted in print(text, interrupted) }
 ```
 
 ## 🍳 Recipes
@@ -157,6 +209,56 @@ struct Greeting: View {
         Splitflap(name ?? "")
             .splitflapLoading(name == nil, length: .range(min: 4, max: 10))
             .splitflapTransition(.flip(surface: .black))
+    }
+}
+```
+
+**Waiting in your own words**
+
+Each word turns into the next, in the order given, and the real text lands from the one on screen. Give
+every row the list starting at another word and no two show the same.
+
+```swift
+struct WaitingWord: View {
+    let word: String?
+
+    var body: some View {
+        Splitflap(word ?? "")
+            .splitflapLoading(word == nil, words: ["ventana", "mañana", "ciudad"], every: 1.2)
+    }
+}
+```
+
+**Words of a text that change**
+
+`SplitflapText` is a `Text` with a board over it only while it turns. The new word takes its room at
+once, so its neighbours never move, and every letter turns in the
+very place it has in the text: nothing shifts when the turn starts or ends. It wraps as any `Text`,
+within a `lineLimit`; a board is one line, so a new text that takes several changes at once.
+
+```swift
+struct Phrase: View {
+    let words: [(id: Int, text: String)]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(words, id: \.id) { word in
+                SplitflapText(word.text)
+            }
+        }
+        .splitflapFont(size: 20)
+        .splitflapTiming(duration: 0.45, maxTotalStagger: 0.15)
+    }
+}
+```
+
+**A first show that turns from something**
+
+```swift
+struct Welcome: View {
+    var body: some View {
+        Splitflap("Hola")
+            .splitflapStartingText("Hello")
     }
 }
 ```
@@ -293,7 +395,7 @@ func plannedPaths() {
 | Transition                 | What every changed letter does                                                                    |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |
 | `.reel()` _(default)_      | Spins through the alphabet between the old letter and the new one, like a slot machine reel       |
-| `.roll()`                  | Rolls through a few letters: its neighbours when the new one is close, random ones when it is far |
+| `.roll()`                  | Rolls straight from the old letter to the new one, in one step                                    |
 | `.flip(surface:)`          | Flips over in halves, like a departure board                                                      |
 | `.scramble`                | Flickers through random letters of its own script, then locks                                     |
 
@@ -325,18 +427,22 @@ two glyphs in one cell at once and must not reflow.
 | ----------------------------------------------- | -------------------------------------------------------------------- |
 | `.splitflapTransition(_:)`                      | `.reel()`, `.roll()`, `.flip(surface:)`, `.scramble`                 |
 | `.splitflapCellWidth(_:)`                       | `.natural` (`reel`, `roll`), `.uniform`; nil for the default         |
-| `.splitflapTiming(duration:stagger:order:)`     | seconds per cell (0.65), seconds between cells (0.04), `.ltr` `.rtl` `.random` |
+| `.splitflapTiming(duration:stagger:maxTotalStagger:order:)` | seconds per cell (0.65), seconds between cells (0.04), the longest the last cell may wait, `.ltr` `.rtl` `.random` |
 | `.splitflapAlphabet(_:)`                        | `.auto`, `.script(.greek)`, `.letters("0123456789ABCDEF")`           |
 | `.splitflapLoading(_:length:)`                  | random words until false; `.cells(4)` or `.range(min: 4, max: 10)`  |
+| `.splitflapLoading(_:words:every:)`             | your own words in their order until false, seconds each shows (1.2)  |
+| `.splitflapStartingText(_:)`                    | the text the first show turns from; `multilineTextAlignment` says where it is held |
 | `.splitflapFont(_:)`, `.splitflapFont(size:weight:design:)` | the glyphs' font, scaled with Dynamic Type                |
 | `.splitflapColor(_:)`, `.splitflapLetterSpacing(_:)`, `.splitflapTabularDigits(_:)` | colour, tracking, digits of one width (on) |
+| `.splitflapScalesFont(_:)`                      | false keeps the font's own size whatever Dynamic Type says           |
 | `.splitflapSeed(_:)`                            | the same seed plays the same way                                     |
 | `.splitflapContentKey(_:)`, `.splitflapAnimatesOnAppear(_:)` | lists: replan a reused row, show the first text at once |
 | `.splitflapReduceMotion(_:)`                    | `.system` (default), `.always`, `.never`                             |
 | `.onSplitflapTransitionStart(_:)`, `.onSplitflapTransitionEnd(_:)` | the text, and whether a newer text interrupted it |
 
 **UIKit** — `SplitflapView` has the same settings as properties: `text`, `transition`, `cellWidth`,
-`duration`, `stagger`, `staggerOrder`, `alphabet`, `isLoading`, `loadingLength`, `seed`, `font`,
+`duration`, `stagger`, `maxTotalStagger`, `staggerOrder`, `alphabet`, `isLoading`, `loadingLength`,
+`loadingWords`, `loadingWordDuration`, `startingText`, `seed`, `font`,
 `textColor`, `letterSpacing`, `lineHeight`, `usesTabularDigits`, `adjustsFontForContentSizeCategory`,
 `reduceMotion`, `animatesOnAppear`, `contentKey`, `onTransitionStart`, `onTransitionEnd`.
 

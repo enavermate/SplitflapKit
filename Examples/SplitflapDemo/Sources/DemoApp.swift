@@ -27,7 +27,8 @@ struct DemoApp: App {
 }
 
 enum DemoScene: String, CaseIterable, Identifiable {
-    case transitions, scripts, numbers, departures, cellWidth = "cell-width", loading, uikit
+    case transitions, scripts, numbers, departures, cellWidth = "cell-width", loading, ownWords = "own-words"
+    case plainText = "plain-text", uikit
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -37,6 +38,8 @@ enum DemoScene: String, CaseIterable, Identifiable {
         case .departures: "Departures"
         case .cellWidth: "Cell width"
         case .loading: "Loading"
+        case .ownWords: "Loading in your own words"
+        case .plainText: "Plain text that turns"
         case .uikit: "UIKit"
         }
     }
@@ -77,6 +80,8 @@ struct SceneView: View {
                 case .departures: DeparturesScene()
                 case .cellWidth: CellWidthScene()
                 case .loading: LoadingScene()
+                case .ownWords: OwnWordsScene()
+                case .plainText: PlainTextScene()
                 case .uikit: UIKitScene().frame(height: 120)
                 }
             }
@@ -231,6 +236,49 @@ struct LoadingScene: View {
         Labelled(label: loading ? "loading…" : "landed") {
             Splitflap(loading ? "" : at(cities, ticker.step / 2))
                 .splitflapLoading(loading, length: .range(min: 4, max: 10))
+        }
+    }
+}
+
+struct OwnWordsScene: View {
+    @StateObject private var ticker = Ticker(interval: 4.2)
+    private let landed = ["hermano", "escribir", "primavera"]
+
+    var body: some View {
+        let loading = ticker.step % 2 == 0
+        Labelled(label: loading ? "loading…" : "landed") {
+            Splitflap(loading ? "" : at(landed, ticker.step / 2))
+                .splitflapLoading(loading, words: ["ventana", "mañana", "ciudad", "noche", "pregunta"])
+                .splitflapTiming(maxTotalStagger: 0.2)
+                .opacity(loading ? 0.45 : 1)
+                .animation(.easeOut(duration: 0.25), value: loading)
+        }
+    }
+}
+
+/// Every word is a `Text`; a board stands over one only while it turns.
+struct PlainTextScene: View {
+    @StateObject private var ticker = Ticker(interval: 0.9)
+    private let sentence = [("The", "El"), ("train", "tren"), ("to", "a"), ("Lisbon", "Lisboa"), ("leaves", "sale")]
+    private let cities = ["Wimbledon", "Oslo", "San Francisco", "Lima"]
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(sentence.indices, id: \.self) { i in
+                let turned = ((ticker.step + sentence.count - 1 - i) / 5) % 2 == 1
+                SplitflapText(turned ? sentence[i].1 : sentence[i].0)
+            }
+        }
+        .splitflapFont(size: 22, weight: .semibold)
+        .splitflapTiming(duration: 0.45, maxTotalStagger: 0.15)
+        ForEach([TextAlignment.leading, .center, .trailing], id: \.self) { alignment in
+            SplitflapText(at(cities, ticker.step / 2))
+                .multilineTextAlignment(alignment)
+                .frame(
+                    maxWidth: .infinity,
+                    alignment: alignment == .leading ? .leading : alignment == .center ? .center : .trailing
+                )
+                .splitflapTransition(alignment == .center ? .flip(surface: stage) : .reel())
         }
     }
 }

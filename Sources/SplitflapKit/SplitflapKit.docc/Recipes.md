@@ -74,6 +74,56 @@ struct Greeting: View {
 }
 ```
 
+## Waiting in your own words
+
+Each word turns into the next, in the order given, and the real text lands from the one on screen. Give
+every row the list starting at another word and no two show the same.
+
+```swift
+struct WaitingWord: View {
+    let word: String?
+
+    var body: some View {
+        Splitflap(word ?? "")
+            .splitflapLoading(word == nil, words: ["ventana", "mañana", "ciudad"], every: 1.2)
+    }
+}
+```
+
+## Words of a text that change
+
+`SplitflapText` is a `Text` with a board over it only while it turns. The new word takes its room at
+once, so its neighbours never move, and every letter turns in the
+very place it has in the text: nothing shifts when the turn starts or ends. It wraps as any `Text`,
+within a `lineLimit`; a board is one line, so a new text that takes several changes at once.
+
+```swift
+struct Phrase: View {
+    let words: [(id: Int, text: String)]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(words, id: \.id) { word in
+                SplitflapText(word.text)
+            }
+        }
+        .splitflapFont(size: 20)
+        .splitflapTiming(duration: 0.45, maxTotalStagger: 0.15)
+    }
+}
+```
+
+## A first show that turns from something
+
+```swift
+struct Welcome: View {
+    var body: some View {
+        Splitflap("Hola")
+            .splitflapStartingText("Hello")
+    }
+}
+```
+
 ## Hex codes, a custom alphabet and timing
 
 ```swift

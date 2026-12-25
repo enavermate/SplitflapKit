@@ -82,6 +82,9 @@ public struct Plan: Codable, Equatable, Sendable {
     public var totalMs: Double
     public var cells: [CellPlan]
     public var loop: Bool?
+    /// The cells open on their `from` glyphs as a settled text (`startingText`), whatever was on
+    /// screen before.
+    public var fresh: Bool?
 }
 
 /// What the planner remembers between changes.
@@ -114,6 +117,9 @@ public struct TransitionInput: Sendable {
     public var transition: SplitflapTransition?
     public var duration: Double?
     public var stagger: Double?
+    /// The longest the last changed cell may wait: a change of many cells takes a shorter `stagger`
+    /// to fit. Every cell still turns for the full `duration`.
+    public var maxTotalStagger: Double?
     public var staggerOrder: StaggerOrder?
     public var direction: Direction?
     public var alphabet: AlphabetOption?
@@ -122,6 +128,8 @@ public struct TransitionInput: Sendable {
     public var now: Double
     /// Settles every cell at once.
     public var instant: Bool
+    /// Turns from this text instead of from what the board shows; `instant` wins over it.
+    public var startingText: String?
 
     public init(
         text: String,
@@ -133,7 +141,9 @@ public struct TransitionInput: Sendable {
         direction: Direction? = nil,
         alphabet: AlphabetOption? = nil,
         seed: Int? = nil,
-        instant: Bool = false
+        instant: Bool = false,
+        maxTotalStagger: Double? = nil,
+        startingText: String? = nil
     ) {
         self.text = text
         self.now = now
@@ -145,5 +155,7 @@ public struct TransitionInput: Sendable {
         self.alphabet = alphabet
         self.seed = seed
         self.instant = instant
+        self.maxTotalStagger = maxTotalStagger
+        self.startingText = startingText
     }
 }

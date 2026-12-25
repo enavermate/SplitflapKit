@@ -2,6 +2,8 @@
 public let loadingWordMs: Double = 430
 /// How many words one loading loop holds.
 public let loadingWords = 8
+/// How long each of an app's own loading words shows, in milliseconds: long enough to be read.
+public let loadingOwnWordMs: Double = 1200
 
 /// Cell index reserved for word generation; real cells are 0-based.
 private let wordsCell = -2

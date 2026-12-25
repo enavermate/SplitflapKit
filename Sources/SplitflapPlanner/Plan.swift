@@ -20,13 +20,23 @@ private struct Draft {
     var resume: Resume?
 }
 
-private func drafts(_ board: Board, _ text: String, _ now: Double) -> [Draft] {
-    let chars = splitGlyphs(text)
-    let n = max(chars.count, board.cells.count)
+private func drafts(_ board: Board, _ input: TransitionInput) -> [Draft] {
+    let chars = splitGlyphs(input.text)
+    let start = input.startingText.map(splitGlyphs)
+    let n = max(chars.count, start?.count ?? board.cells.count)
     return (0..<n).map { i in
-        let origin = originAt(i < board.cells.count ? board.cells[i] : nil, now)
-        return Draft(i: i, to: i < chars.count ? chars[i] : "", from: origin.from, resume: origin.resume)
+        let to = i < chars.count ? chars[i] : ""
+        if let start { return Draft(i: i, to: to, from: i < start.count ? start[i] : "", resume: nil) }
+        let origin = originAt(i < board.cells.count ? board.cells[i] : nil, input.now)
+        return Draft(i: i, to: to, from: origin.from, resume: origin.resume)
     }
+}
+
+/// The delay between consecutive changed cells: `maxTotalStagger` shortens it on a long change.
+private func staggerFor(_ input: TransitionInput, _ changed: Int) -> Double {
+    let stagger = input.stagger ?? defaultStaggerMs
+    guard let limit = input.maxTotalStagger, changed > 1 else { return stagger }
+    return min(stagger, max(0, limit) / Double(changed - 1))
 }
 
 private func settled(_ d: Draft) -> CellPlan {
@@ -103,16 +113,17 @@ public func planTransition(_ board: Board, _ input: TransitionInput) -> (plan: P
     let transition = input.transition ?? .reel
     let revision = board.revision + 1
     let seed = input.seed ?? 1
-    let all = drafts(board, input.text, input.now)
+    let all = drafts(board, input)
 
     var cells: [CellPlan]
     if input.instant {
         cells = all.map { settled(Draft(i: $0.i, to: $0.to, from: $0.to, resume: nil)) }
     } else {
+        let changed = all.filter { !same($0.from, $0.to) }
         let settings = Settings(
             transition: transition,
             duration: input.duration ?? defaultDurationMs,
-            stagger: input.stagger ?? defaultStaggerMs,
+            stagger: staggerFor(input, changed.count),
             direction: input.direction ?? .random,
             topParity: Rng(seed: hash(seed, revision, boardDirection)).next() < 0.5 ? 0 : 1,
             seed: seed,
@@ -120,7 +131,6 @@ public func planTransition(_ board: Board, _ input: TransitionInput) -> (plan: P
             // Every glyph before and after: a letter the board is leaving must still be in its alphabet.
             scripts: resolveScripts(input.alphabet ?? .auto, all.map { $0.from + $0.to }.joined())
         )
-        let changed = all.filter { !same($0.from, $0.to) }
         let ordinals = staggerOrdinals(
             changed.count, input.staggerOrder ?? .ltr, hash(seed, revision, boardCell)
         )
@@ -133,7 +143,8 @@ public func planTransition(_ board: Board, _ input: TransitionInput) -> (plan: P
     }
     cells = withoutTrailingBlanks(cells)
 
-    let plan = Plan(transition: transition, totalMs: totalMs(cells), cells: cells, loop: nil)
+    var plan = Plan(transition: transition, totalMs: totalMs(cells), cells: cells, loop: nil)
+    if input.startingText != nil, !input.instant { plan.fresh = true }
     let next = Board(revision: revision, cells: cells.map { BoardCell(cell: $0, startMs: input.now, loopMs: nil) })
     return (plan, next)
 }

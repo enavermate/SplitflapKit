@@ -51,6 +51,17 @@ public enum SplitflapReduceMotion: Sendable {
 }
 
 private let maskFade: CGFloat = 0.16
+// The fade is at its full strength once a glyph is a sixth of the cell away from its place.
+private let maskRamp = 6.0
+private let maskLevels = 32
+/// The colours of a cell's fade at each of its strengths: the first hides nothing, the last the edges.
+@MainActor
+private let maskColors: [[CGColor]] = (0...maskLevels).map { level in
+    // One colour space for both, or the edges would not interpolate with the middle.
+    let edge = UIColor(red: 0, green: 0, blue: 0, alpha: 1 - CGFloat(level) / CGFloat(maskLevels)).cgColor
+    let black = UIColor(red: 0, green: 0, blue: 0, alpha: 1).cgColor
+    return [edge, black, black, edge]
+}
 // A mask never resizes with its cell, so it is simply wider than any cell can be.
 private let maskWidth: CGFloat = 4096
 // A centred cell shifts its bounds' origin by at most half the widest cell; the mask starts well
@@ -135,6 +146,8 @@ private final class Cell {
     let d = CALayer()
     /// Model width, where the cell settles once its plan is over.
     var width: CGFloat = 0
+    /// What its glyph draws past that width: a kerned "T" reaches over the "o" after it.
+    var overhang: CGFloat = 0
 
     var glyphLayers: [CALayer] { [a, b, c, d] }
 
@@ -147,10 +160,9 @@ private final class Cell {
         mask.anchorPoint = .zero
         mask.startPoint = CGPoint(x: 0.5, y: 0)
         mask.endPoint = CGPoint(x: 0.5, y: 1)
-        mask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        mask.colors = maskColors[0]
         mask.locations = [0, NSNumber(value: Double(maskFade)), NSNumber(value: Double(1 - maskFade)), 1]
         mask.actions = noActions()
-        container.mask = mask
         for layer in glyphLayers {
             layer.anchorPoint = .zero
             layer.actions = noActions()
@@ -163,6 +175,7 @@ private final class Cell {
 
     func removeAllAnimations() {
         container.removeAllAnimations()
+        mask.removeAllAnimations()
         for layer in glyphLayers { layer.removeAllAnimations() }
     }
 }
@@ -197,6 +210,14 @@ open class SplitflapView: UIView {
     /// drawn from the range the real text may come in. Without it the words wander ±1 around the
     /// text's length.
     public var loadingLength: LoadingLength? { didSet { if loadingLength != oldValue { planChanged() } } }
+    /// Your own words to show while `isLoading`, in this order and from the first: each turns into the
+    /// next as any change does, and the real text lands from the one on screen. They send no events, and
+    /// `loadingLength` does not apply to them.
+    public var loadingWords: [String] = [] { didSet { if loadingWords != oldValue { planChanged() } } }
+    /// Seconds each loading word shows; nil is 1.2 for `loadingWords` and 0.43 for the random ones.
+    public var loadingWordDuration: TimeInterval? {
+        didSet { if loadingWordDuration != oldValue { planChanged() } }
+    }
     /// Replans even if `text` did not change: a reused table or collection view cell now showing
     /// another item.
     public var contentKey: AnyHashable? { didSet { if contentKey != oldValue { planChanged() } } }
@@ -211,10 +232,15 @@ open class SplitflapView: UIView {
     /// How wide each cell is; nil takes the transition's best look. `natural` applies to `reel` and
     /// `roll` only.
     public var cellWidth: SplitflapCellWidth? { didSet { if cellWidth != oldValue { styleChanged() } } }
+    /// Over a `Text` (`SplitflapText`): every cell is as wide as its letter there, in any transition.
+    var standsOnText = false { didSet { if standsOnText != oldValue { styleChanged() } } }
     /// Seconds one cell takes; `flip` takes 1.6 times this.
     public var duration: TimeInterval = defaultDurationMs / 1000 { didSet { if duration != oldValue { planChanged() } } }
     /// Seconds between the starts of consecutive changed cells.
     public var stagger: TimeInterval = defaultStaggerMs / 1000 { didSet { if stagger != oldValue { planChanged() } } }
+    /// The longest the last changed cell may wait, in seconds: a change of many cells takes a shorter
+    /// `stagger` to fit, and one of few keeps its own.
+    public var maxTotalStagger: TimeInterval? { didSet { if maxTotalStagger != oldValue { planChanged() } } }
     /// The order the changed cells start in: `.ltr`, `.rtl` or `.random`.
     public var staggerOrder: StaggerOrder = .ltr { didSet { if staggerOrder != oldValue { planChanged() } } }
     /// The letters a cell travels through.
@@ -226,6 +252,9 @@ open class SplitflapView: UIView {
     public var reduceMotion: SplitflapReduceMotion = .system
     /// False shows the first text — and the first after `contentKey` changes — at once.
     public var animatesOnAppear = true
+    /// The text the first show turns from — and the first after `contentKey` changes — instead of an
+    /// empty board; it wins over `animatesOnAppear`. Random loading words do not use it.
+    public var startingText: String?
 
     // MARK: - How it looks
 
@@ -269,6 +298,14 @@ open class SplitflapView: UIView {
     private var generation = 0
     private var inFlight = false
     private var inFlightText: String?
+    /// What moves is one of `loadingWords`: it sends no events.
+    private var inFlightSilent = false
+    /// Where the starting text is held against the new one: its left edge (0), middle or right edge (1).
+    var startingAnchor: CGFloat = 0
+    /// Counts through `loadingWords` while they show.
+    private var word = 0
+    private var wordTimer: Timer?
+    private var wasShowingWords = false
     private var inFlightRenderer: Renderer = .drum
     /// The transition of the last plan; a flip board keeps its tiles at rest.
     private var styleTransition: SplitflapTransition = .roll
@@ -321,7 +358,49 @@ open class SplitflapView: UIView {
         set { super.accessibilityLabel = newValue }
     }
 
+    private var showsOwnWords: Bool { isLoading && !loadingWords.isEmpty }
+
+    /// The text, or the loading word in its place.
+    private var shown: String {
+        showsOwnWords ? loadingWords[word % loadingWords.count] : text
+    }
+
+    /// Keeps the words turning while they are on screen; a view out of the window needs none.
+    private func updateWordTimer() {
+        if showsOwnWords, !wasShowingWords { word = 0 }
+        wasShowingWords = showsOwnWords
+        let period = loadingWordDuration ?? loadingOwnWordMs / 1000
+        guard showsOwnWords, loadingWords.count > 1, window != nil, period > 0 else {
+            wordTimer?.invalidate()
+            wordTimer = nil
+            return
+        }
+        if let wordTimer, wordTimer.timeInterval == period { return }
+        wordTimer?.invalidate()
+        let timer = Timer(timeInterval: period, repeats: true) { [weak self] timer in
+            guard self != nil else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated { self?.nextWord() }
+        }
+        // Not only in the default mode, or a list being scrolled would hold its words still.
+        RunLoop.main.add(timer, forMode: .common)
+        wordTimer = timer
+    }
+
+    private func nextWord() {
+        word += 1
+        planChanged()
+    }
+
+    open override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateWordTimer()
+    }
+
     private func planChanged() {
+        updateWordTimer()
         planDirty = true
         invalidateIntrinsicContentSize()
         setNeedsLayout()
@@ -348,6 +427,7 @@ open class SplitflapView: UIView {
     // MARK: - Layout
 
     private var resolvedCellWidth: CellMode {
+        if standsOnText { return .text }
         let fallback = transition.defaultCellWidth
         switch cellWidth {
         case .uniform: return .uniform
@@ -357,8 +437,20 @@ open class SplitflapView: UIView {
     }
 
     private func resolveStyle() {
+        let f = Self.drawnFont(
+            font, tabularDigits: usesTabularDigits, scales: adjustsFontForContentSizeCategory, for: traitCollection
+        )
+        resolvedFont = f
+        resolvedColor = textColor.resolvedColor(with: traitCollection)
+        atlas = nil
+    }
+
+    /// The font a board draws in: tabular digits and Dynamic Type applied to the one it was given.
+    static func drawnFont(
+        _ font: UIFont, tabularDigits: Bool, scales: Bool, for traits: UITraitCollection?
+    ) -> UIFont {
         var f = font
-        if usesTabularDigits {
+        if tabularDigits {
             let tabular = f.fontDescriptor.addingAttributes([
                 .featureSettings: [[
                     UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
@@ -367,15 +459,11 @@ open class SplitflapView: UIView {
             ])
             f = UIFont(descriptor: tabular, size: f.pointSize)
         }
-        if adjustsFontForContentSizeCategory {
-            f = UIFontMetrics.default.scaledFont(for: f, compatibleWith: traitCollection)
-        }
-        resolvedFont = f
-        resolvedColor = textColor.resolvedColor(with: traitCollection)
-        atlas = nil
+        return scales ? UIFontMetrics.default.scaledFont(for: f, compatibleWith: traits) : f
     }
 
     private func remeasure() {
+        let text = shown
         let glyphs = splitGlyphs(text)
         let mode = resolvedCellWidth
         let key = "\(text)\u{0}\(mode)\u{0}\(resolvedFont.fontName)\u{0}\(resolvedFont.pointSize)\u{0}\(letterSpacing)\u{0}\(lineHeight ?? -1)\u{0}\(usesTabularDigits)"
@@ -384,7 +472,7 @@ open class SplitflapView: UIView {
             measuredKey = key
             measured = Measure.measure(
                 glyphs: glyphs, text: text, mode: mode,
-                font: resolvedFont, letterSpacing: letterSpacing, lineHeight: lineHeight
+                font: resolvedFont, letterSpacing: letterSpacing, lineHeight: lineHeight, scale: scale
             )
         }
     }
@@ -420,13 +508,13 @@ open class SplitflapView: UIView {
         planIfNeeded()
         if let plan = pending {
             pending = nil
-            if plan.cells.count < textGlyphs.count {
-                showTextInstantly(text)
+            if plan.loop != true, plan.cells.count < textGlyphs.count {
+                showTextInstantly(shown)
             } else {
-                play(plan, text: text, frameMove: frameMove)
+                play(plan, text: shown, frameMove: plan.fresh == true ? nil : frameMove)
             }
         } else if restyled || before != measured || visible != lastVisible || bounds.width != lastWidth {
-            if isLoading {
+            if isLoading, !showsOwnWords {
                 // Loading words are motion, not text: a new font or size restarts them.
                 planDirty = true
                 planIfNeeded()
@@ -435,7 +523,7 @@ open class SplitflapView: UIView {
                     play(plan, text: text, frameMove: nil)
                 }
             } else {
-                showTextInstantly(text)
+                showTextInstantly(shown)
             }
         }
         lastWidth = bounds.width
@@ -462,29 +550,33 @@ open class SplitflapView: UIView {
         let now = CACurrentMediaTime() * 1000
         let firstShow = !plannedOnce || plannedContentKey != contentKey
         let result: (plan: Plan, board: Board)
-        if isLoading {
+        let random = isLoading && !showsOwnWords
+        if random {
             let length = loadingLength ?? .cells(textGlyphs.isEmpty ? 6 : textGlyphs.count)
             var exact = false
             if case .cells = loadingLength { exact = true }
             result = loadingPlan(
                 length, seed: seed,
                 options: LoadingOptions(
-                    now: now, alphabet: alphabet, text: text, transition: transition.planner, exactLength: exact
+                    now: now, alphabet: alphabet, text: text, wordMs: loadingWordDuration.map { $0 * 1000 },
+                    transition: transition.planner, exactLength: exact
                 )
             )
         } else {
             result = planTransition(
                 board,
                 TransitionInput(
-                    text: text, now: now, transition: transition.planner,
+                    text: shown, now: now, transition: transition.planner,
                     duration: duration * 1000, stagger: stagger * 1000, staggerOrder: staggerOrder,
                     direction: transition.direction, alphabet: alphabet, seed: seed,
-                    instant: !animatesOnAppear && firstShow
+                    instant: !animatesOnAppear && firstShow && startingText == nil,
+                    maxTotalStagger: maxTotalStagger.map { $0 * 1000 },
+                    startingText: firstShow ? startingText : nil
                 )
             )
         }
         board = result.board
-        let widest = isLoading ? widestWord(of: result.plan) : 0
+        let widest = random ? widestWord(of: result.plan) : 0
         if widest != loadingWidth {
             loadingWidth = widest
             invalidateIntrinsicContentSize()
@@ -522,11 +614,20 @@ open class SplitflapView: UIView {
         return a
     }
 
-    /// A cell `width` wide. The atlas draws each glyph centred in `centreWidth`; the bounds' origin
+    /// A cell `width` wide. The atlas draws each glyph centred in its `contentWidth`; the bounds' origin
     /// shifts that span so its middle is the cell's middle, whatever width the cell has right now.
     private func cellBounds(width: CGFloat, height: CGFloat) -> CGRect {
-        let centre = measured.centreWidth
-        return CGRect(x: centre > 0 ? (centre - width) / 2 : 0, y: 0, width: width, height: height)
+        let drawn = max(0, width)
+        var origin: CGFloat = 0
+        if measured.centreWidth > 0, let atlas {
+            origin = ((atlas.contentWidth - drawn) / 2 * atlas.scale).rounded() / atlas.scale
+        }
+        return CGRect(x: origin, y: 0, width: drawn, height: height)
+    }
+
+    /// What a cell `width` wide leaves out of its settled glyph; the cells with room to spare, none.
+    private func overhang(of glyph: String, width: CGFloat) -> CGFloat {
+        resolvedCellWidth.isSteady ? 0 : (atlas?.advance(glyph) ?? 0) - width
     }
 
     private var surfaceColor: UIColor {
@@ -545,6 +646,19 @@ open class SplitflapView: UIView {
         return atlas?.advance(glyph) ?? 0
     }
 
+    /// The width of the glyph a cell opens on: the starting text, as if it had been settled.
+    private func freshWidth(_ cell: CellPlan, before next: String, at index: Int, target: CGFloat) -> CGFloat {
+        if cell.from.isEmpty { return 0 }
+        if cell.from == cell.to { return target }
+        if resolvedCellWidth == .uniform { return target > 0 ? target : measured.centreWidth }
+        if resolvedCellWidth == .natural, !next.isEmpty {
+            // Closer to the glyph after it by the font's kerning, as the settled text stands.
+            let attributes = Measure.textAttributes(resolvedFont, letterSpacing: letterSpacing)
+            return Measure.width(cell.from + next, attributes) - Measure.width(next, attributes)
+        }
+        return settledWidth(cell.from, at: index)
+    }
+
     private func ensureCellCount(_ count: Int) {
         while cells.count < count { cells.append(Cell(in: layer)) }
         while cells.count > count {
@@ -554,11 +668,11 @@ open class SplitflapView: UIView {
         }
     }
 
-    /// The drum look of a cell: masked, flat, two full-tile glyph layers. Every renderer starts here.
+    /// A flat cell of two full-tile glyph layers, with no fade. Every renderer starts here.
     private func applyAtlas(_ atlas: GlyphAtlas, to cell: Cell) {
         let height = atlas.tileHeight
         cell.mask.frame = CGRect(x: maskOrigin, y: 0, width: maskWidth, height: height)
-        cell.container.mask = cell.mask
+        cell.container.mask = nil
         cell.container.sublayerTransform = CATransform3DIdentity
         for layer in cell.glyphLayers {
             layer.contents = atlas.image
@@ -578,18 +692,22 @@ open class SplitflapView: UIView {
     }
 
     /// The split-flap look: two static halves (A top, B bottom), two flaps hinged on the middle line
-    /// (C top, D bottom), perspective from the cell centre, no drum mask.
+    /// (C top, D bottom), perspective from the cell centre.
     private func configureFlip(_ cell: Cell, atlas: GlyphAtlas, width: CGFloat, surface: UIColor) {
         let height = atlas.tileHeight
         let half = height / 2
         let centreX = -atlas.padding + atlas.tileWidth / 2
-        cell.container.mask = nil
         cell.container.sublayerTransform = perspective(flipPerspective, width, height)
         // The halves take the surface colour, so the half a flap covers never shows through.
         for layer in cell.glyphLayers {
             layer.bounds = CGRect(x: 0, y: 0, width: atlas.tileWidth, height: half)
             layer.backgroundColor = surface.cgColor
             layer.isHidden = false
+        }
+        // Over a text the resting halves are bare: painted, a cell would cut the "Y" that reaches over it.
+        if resolvedCellWidth == .text {
+            cell.a.backgroundColor = nil
+            cell.b.backgroundColor = nil
         }
         cell.a.position = CGPoint(x: -atlas.padding, y: 0)
         cell.b.position = CGPoint(x: -atlas.padding, y: half)
@@ -632,6 +750,7 @@ open class SplitflapView: UIView {
         let current = generation
         inFlight = false
         inFlightText = nil
+        if showsOwnWords { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.generation == current else { return }
             self.onTransitionEnd?(text, false)
@@ -643,7 +762,7 @@ open class SplitflapView: UIView {
         let text = inFlightText ?? ""
         inFlight = false
         inFlightText = nil
-        onTransitionEnd?(text, true)
+        if !inFlightSilent { onTransitionEnd?(text, true) }
     }
 
     /// The text with no motion: Reduce Motion, a style change or a new size.
@@ -665,9 +784,10 @@ open class SplitflapView: UIView {
             applyAtlas(atlas, to: cell)
             let width = settledWidth(glyph, at: i)
             cell.width = width
-            cell.container.bounds = cellBounds(width: width, height: atlas.tileHeight)
+            cell.overhang = overhang(of: glyph, width: width)
+            cell.container.bounds = cellBounds(width: width + cell.overhang, height: atlas.tileHeight)
             cell.container.position = CGPoint(x: x, y: 0)
-            if flip { configureFlip(cell, atlas: atlas, width: width, surface: surface) }
+            if flip { configureFlip(cell, atlas: atlas, width: width + cell.overhang, surface: surface) }
             settle(cell, on: glyph, atlas: atlas, flip: flip)
             x += width
         }
@@ -775,6 +895,56 @@ open class SplitflapView: UIView {
         let trackB = drumTrack(plan, isLayerA: false, window: window, height: height, atlas: atlas, resumeOffset: resumeOffset)
         add(trackA, to: cell.a, window: window, beginTime: beginTime, loop: loop)
         add(trackB, to: cell.b, window: window, beginTime: beginTime, loop: loop)
+        addFade(
+            plan, cell: cell, window: window, beginTime: beginTime, loop: loop,
+            resume: height > 0 ? Double(resumeOffset / height) : 0
+        )
+    }
+
+    /// The drum's fade at the top and bottom of a cell, so a glyph rolls in and out softly. It is as
+    /// strong as the cell is far from rest (0 when a glyph sits exactly in place), so a settled board
+    /// looks exactly like a label and neither the start nor the end of a roll pops.
+    private func addFade(
+        _ plan: CellPlan, cell: Cell, window: Double, beginTime: CFTimeInterval, loop: Bool, resume: Double
+    ) {
+        let steps = plan.land
+        let delay = plan.delayMs
+        let duration = plan.durationMs
+        let dir = Double(plan.dir)
+        // The nearer of the two glyphs on their layers, in cell heights from its place.
+        func level(_ k: Int, _ s: Double) -> Int {
+            let blend = k == 0 ? resume * (1 - min(1, s)) : 0
+            let rest = min(abs(dir * (Double(k) - s) + blend), abs(dir * (Double(k + 1) - s) + blend))
+            return Int((min(1, rest * maskRamp) * Double(maskLevels)).rounded())
+        }
+
+        var colors = Track(window: window, discrete: false)
+        var last = level(0, 0)
+        var lastTime = delay
+        var skipped = false
+        colors.add(0, maskColors[last] as NSArray)
+        colors.add(delay, maskColors[last] as NSArray)
+        for k in 0..<steps {
+            let from = delay + duration * easeInv(plan.easing, Double(k) / Double(steps))
+            let to = delay + duration * easeInv(plan.easing, Double(k + 1) / Double(steps))
+            let samples = Int(min(60, max(3, ceil((to - from) / 8))))
+            for q in 1...samples {
+                let t = from + (to - from) * Double(q) / Double(samples)
+                let now = q == samples ? 0 : level(k, Double(steps) * easeValue(plan.easing, (t - delay) / duration))
+                // Most of a step is spent at full strength: only the ends of a level that holds are keys.
+                if now == last {
+                    skipped = true
+                } else {
+                    if skipped { colors.add(lastTime, maskColors[last] as NSArray) }
+                    colors.add(t, maskColors[now] as NSArray)
+                    skipped = false
+                }
+                last = now
+                lastTime = t
+            }
+        }
+        cell.container.mask = cell.mask
+        colors.add(to: cell.mask, keyPath: "colors", beginTime: beginTime, loop: loop)
     }
 
     // MARK: - Scramble
@@ -786,7 +956,6 @@ open class SplitflapView: UIView {
         _ plan: CellPlan, cell: Cell, index: Int, atlas: GlyphAtlas, window: Double,
         beginTime: CFTimeInterval, loop: Bool, presented: Presented
     ) {
-        cell.container.mask = nil
         let from = plan.path[0]
         let to = plan.path[plan.land]
         let delay = plan.delayMs
@@ -936,7 +1105,7 @@ open class SplitflapView: UIView {
         return cells.map { cell in
             var state = Presented()
             let container = cell.container.presentation() ?? cell.container
-            state.width = container.bounds.width
+            state.width = max(0, container.bounds.width - cell.overhang)
             guard same, let atlas else { return state }
             switch renderer {
             case .drum:
@@ -983,7 +1152,8 @@ open class SplitflapView: UIView {
         let renderer = Renderer(planIn.transition)
         let flip = renderer == .flip
         var presented: [Presented] = []
-        if inFlight, atlas != nil { presented = capturePresented(for: renderer) }
+        let fresh = planIn.fresh == true
+        if inFlight, atlas != nil, !fresh { presented = capturePresented(for: renderer) }
         interruptIfInFlight()
         generation += 1
 
@@ -1012,32 +1182,18 @@ open class SplitflapView: UIView {
         CATransaction.setDisableActions(true)
         ensureCellCount(count)
 
+        let mode = resolvedCellWidth
         var startWidths = [CGFloat](repeating: 0, count: count)
         var targetWidths = [CGFloat](repeating: 0, count: count)
         for i in 0..<count {
             let cellPlan = plan.cells[i]
-            startWidths[i] = (i < presented.count ? presented[i].width : nil) ?? cells[i].width
             targetWidths[i] = settledWidth(cellPlan.path[cellPlan.land], at: i)
-        }
-        // `uniform`: the widest glyph on each cell's way, held while the glyphs turn.
-        // `tiered` holds only the wider of its two ends: a roll through «m» would otherwise widen a
-        // narrow cell on every turn.
-        let mode = resolvedCellWidth
-        let tiered = mode == .tiered
-        let stable = mode == .uniform || tiered
-        var holdWidths = [CGFloat](repeating: 0, count: count)
-        if stable {
-            for i in 0..<count {
-                let cellPlan = plan.cells[i]
-                var widest = max(startWidths[i], targetWidths[i])
-                if !tiered {
-                    for glyph in cellPlan.path { widest = max(widest, atlas.advance(glyph)) }
-                    if renderer == .scramble, !cellPlan.to.isEmpty, cellPlan.land > 0 {
-                        for glyph in (cellPlan.letters ?? "").map(String.init) { widest = max(widest, atlas.advance(glyph)) }
-                    }
-                }
-                holdWidths[i] = widest
-            }
+            startWidths[i] =
+                mode == .text
+                ? targetWidths[i]
+                : fresh
+                ? freshWidth(cellPlan, before: i + 1 < count ? plan.cells[i + 1].from : "", at: i, target: targetWidths[i])
+                : (i < presented.count ? presented[i].width : nil) ?? cells[i].width
         }
         func widthAt(_ i: Int, _ t: Double) -> CGFloat {
             let cellPlan = plan.cells[i]
@@ -1051,22 +1207,14 @@ open class SplitflapView: UIView {
                 let next = settledWidth(path[pos.k + 1], at: i)
                 return here + (next - here) * CGFloat(easeValue(.inOut, pos.f))
             }
-            if stable {
-                // Opens to the hold width in the first sixth of the turn, holds while the glyphs
-                // move, and narrows to the landed glyph after they stop.
-                let start = cellPlan.delayMs
-                let open = cellPlan.durationMs / 6
-                let land = start + cellPlan.durationMs
-                let close = land + cellPlan.durationMs * (widthWindow - 1)
-                if t <= start || cellPlan.durationMs <= 0 { return t <= start ? startWidths[i] : targetWidths[i] }
-                if t < start + open {
-                    let p = easeValue(.inOut, (t - start) / open)
-                    return startWidths[i] + (holdWidths[i] - startWidths[i]) * CGFloat(p)
-                }
-                if t < land { return holdWidths[i] }
-                if t >= close { return targetWidths[i] }
-                let p = easeValue(.inOut, (t - land) / (close - land))
-                return holdWidths[i] + (targetWidths[i] - holdWidths[i]) * CGFloat(p)
+            if mode.isSteady, cellPlan.durationMs > 0 {
+                // Takes the new width in the first sixth of the turn and a leaving cell closes in the
+                // last, so nothing moves sideways once the glyphs have stopped; the cell clips what is
+                // wider.
+                let part = cellPlan.durationMs / 6
+                let from = cellPlan.delayMs + (targetWidths[i] > 0 ? 0 : cellPlan.durationMs - part)
+                let p = easeValue(.inOut, min(1, max(0, (t - from) / part)))
+                return startWidths[i] + (targetWidths[i] - startWidths[i]) * CGFloat(p)
             }
             let span = cellPlan.durationMs * widthWindow
             if t < cellPlan.delayMs { return startWidths[i] }
@@ -1082,7 +1230,9 @@ open class SplitflapView: UIView {
                     guard let self, self.generation == current else { return }
                     self.inFlight = false
                     self.inFlightText = nil
-                    self.onTransitionEnd?(text, false)
+                    // Nothing is left to fade, and a mask is a pass of its own on every frame.
+                    for cell in self.cells { cell.container.mask = nil }
+                    if !self.inFlightSilent { self.onTransitionEnd?(text, false) }
                 }
             }
         }
@@ -1091,6 +1241,15 @@ open class SplitflapView: UIView {
         let sampleCount = min(maxSamples, Int(max(2, ceil(window / 1000 * sampleHz) + 1)))
         var anyWidthChanges = false
         var finalX: CGFloat = 0
+        // A starting text had no frame of its own to move from: it is held by `startingAnchor`, and so
+        // is every word after it.
+        var frameMove = frameMove
+        if mode == .text {
+            frameMove = nil
+        } else if startingText != nil, startingAnchor > 0 {
+            let grown = targetWidths.reduce(0, +) - startWidths.reduce(0, +)
+            frameMove = (startingAnchor * grown, startingAnchor)
+        }
         // Where the word's left edge is drawn at `t`, against the new frame: where the old word stood,
         // moving to 0 as the content takes the new width, around the container's anchor.
         let carried = frameMove != nil && window > 0
@@ -1107,7 +1266,8 @@ open class SplitflapView: UIView {
             cell.removeAllAnimations()
             applyAtlas(atlas, to: cell)
 
-            let widthChanges = loop || startWidths[i] != targetWidths[i] || (stable && holdWidths[i] != targetWidths[i])
+            cell.overhang = overhang(of: cellPlan.path[cellPlan.land], width: targetWidths[i])
+            let widthChanges = loop || startWidths[i] != targetWidths[i]
             if window > 0, widthChanges || anyWidthChanges || carried {
                 var keyTimes: [NSNumber] = []
                 var boundsValues: [NSValue] = []
@@ -1117,7 +1277,7 @@ open class SplitflapView: UIView {
                     var x = offsetAt(t)
                     for j in 0..<i { x += widthAt(j, t) }
                     keyTimes.append(NSNumber(value: Double(q) / Double(sampleCount - 1)))
-                    boundsValues.append(NSValue(cgRect: cellBounds(width: widthAt(i, t), height: height)))
+                    boundsValues.append(NSValue(cgRect: cellBounds(width: widthAt(i, t) + cell.overhang, height: height)))
                     xs.append(NSNumber(value: Double(x)))
                 }
                 if widthChanges {
@@ -1145,11 +1305,11 @@ open class SplitflapView: UIView {
             }
             anyWidthChanges = anyWidthChanges || widthChanges
             cell.width = targetWidths[i]
-            cell.container.bounds = cellBounds(width: targetWidths[i], height: height)
+            cell.container.bounds = cellBounds(width: targetWidths[i] + cell.overhang, height: height)
             cell.container.position = CGPoint(x: finalX, y: 0)
             finalX += targetWidths[i]
 
-            if flip { configureFlip(cell, atlas: atlas, width: targetWidths[i], surface: surface) }
+            if flip { configureFlip(cell, atlas: atlas, width: targetWidths[i] + cell.overhang, surface: surface) }
 
             let steps = cellPlan.land
             if window == 0 || steps == 0 || cellPlan.durationMs <= 0 {
@@ -1171,6 +1331,7 @@ open class SplitflapView: UIView {
         if window > 0 {
             inFlight = true
             inFlightText = text
+            inFlightSilent = showsOwnWords
             inFlightRenderer = renderer
             onTransitionStart?(text)
         } else {
