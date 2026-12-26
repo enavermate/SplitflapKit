@@ -30,6 +30,8 @@ final class GlyphAtlas {
 
     private static let budgetBytes = 8 * 1024 * 1024
     private static let maxRowWidth: CGFloat = 2048
+    /// The largest side of a texture.
+    private static let maxPixels: CGFloat = 16384
     private static var cache: [String: GlyphAtlas] = [:]
     private static var order: [String] = []
     private static var observing = false
@@ -102,7 +104,6 @@ final class GlyphAtlas {
         scale: CGFloat, centreWidth: CGFloat, glyphs: Set<String>, key: String
     ) {
         self.key = key
-        self.scale = scale
         self.glyphs = glyphs
         padding = ceil(font.pointSize * 0.25)
         tileHeight = lineHeight > 0 ? lineHeight : ceil(font.lineHeight)
@@ -126,6 +127,9 @@ final class GlyphAtlas {
         let perRow = max(1, Int(floor(Self.maxRowWidth / tileWidth)))
         let rows = (ordered.count + perRow - 1) / perRow
         let imageSize = CGSize(width: tileWidth * CGFloat(min(perRow, ordered.count)), height: tileHeight * CGFloat(rows))
+        // Letters hundreds of points tall are drawn coarser rather than in an image no layer can show.
+        let scale = min(scale, Self.maxPixels / max(imageSize.width, imageSize.height))
+        self.scale = scale
         // A glyph sits in the middle of a line height taller than the font.
         let topOffset = tileHeight > font.lineHeight ? (tileHeight - font.lineHeight) / 2 : 0
 

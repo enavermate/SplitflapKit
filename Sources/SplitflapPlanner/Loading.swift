@@ -25,6 +25,8 @@ public struct LoadingOptions: Sendable {
     public var transition: SplitflapTransition?
     /// A `cells` length: every word exactly that many cells instead of wandering ±1 around it.
     public var exactLength: Bool
+    /// The words come in capitals; without it they do when all of `text` is.
+    public var capitals: Bool
 
     public init(
         now: Double,
@@ -32,7 +34,8 @@ public struct LoadingOptions: Sendable {
         text: String? = nil,
         wordMs: Double? = nil,
         transition: SplitflapTransition? = nil,
-        exactLength: Bool = false
+        exactLength: Bool = false,
+        capitals: Bool = false
     ) {
         self.now = now
         self.alphabet = alphabet
@@ -40,6 +43,7 @@ public struct LoadingOptions: Sendable {
         self.wordMs = wordMs
         self.transition = transition
         self.exactLength = exactLength
+        self.capitals = capitals
     }
 }
 
@@ -98,7 +102,7 @@ public func loadingPlan(_ length: LoadingLength, seed: Int, options: LoadingOpti
     let glyphs = splitGlyphs(options.text ?? "")
     // A board written in capitals — a station board — loads in capitals too.
     let letters = glyphs.filter { !same($0.lowercased(), $0.uppercased()) }
-    let capitals = !letters.isEmpty && letters.allSatisfy(isUpperCase)
+    let capitals = options.capitals || (!letters.isEmpty && letters.allSatisfy(isUpperCase))
     let words = randomWords(
         length,
         wordScript(scripts, options.alphabet, glyphs),

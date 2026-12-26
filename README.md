@@ -53,7 +53,7 @@ https://github.com/enavermate/SplitflapKit
 or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.6.0")
+.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.7.0")
 ```
 
 iOS and iPadOS 15 or later, and Mac Catalyst 15 or later.
@@ -434,6 +434,7 @@ two glyphs in one cell at once and must not reflow.
 | `.splitflapStartingText(_:)`                    | the text the first show turns from; `multilineTextAlignment` says where it is held |
 | `.splitflapFont(_:)`, `.splitflapFont(size:weight:design:)` | the glyphs' font, scaled with Dynamic Type                |
 | `.splitflapColor(_:)`, `.splitflapLetterSpacing(_:)`, `.splitflapTabularDigits(_:)` | colour, tracking, digits of one width (on) |
+| `.textCase(_:)`                                 | SwiftUI's own: the letters' case; events keep the text as given      |
 | `.splitflapScalesFont(_:)`                      | false keeps the font's own size whatever Dynamic Type says           |
 | `.splitflapSeed(_:)`                            | the same seed plays the same way                                     |
 | `.splitflapContentKey(_:)`, `.splitflapAnimatesOnAppear(_:)` | lists: replan a reused row, show the first text at once |
@@ -443,7 +444,7 @@ two glyphs in one cell at once and must not reflow.
 **UIKit** — `SplitflapView` has the same settings as properties: `text`, `transition`, `cellWidth`,
 `duration`, `stagger`, `maxTotalStagger`, `staggerOrder`, `alphabet`, `isLoading`, `loadingLength`,
 `loadingWords`, `loadingWordDuration`, `startingText`, `seed`, `font`,
-`textColor`, `letterSpacing`, `lineHeight`, `usesTabularDigits`, `adjustsFontForContentSizeCategory`,
+`textColor`, `textCase`, `letterSpacing`, `lineHeight`, `usesTabularDigits`, `adjustsFontForContentSizeCategory`,
 `reduceMotion`, `animatesOnAppear`, `contentKey`, `onTransitionStart`, `onTransitionEnd`.
 
 **The planner** — `createBoard()`, `planTransition(_:_:)` and `loadingPlan(_:seed:options:)` return

@@ -2,7 +2,7 @@
 
 > Split-flap departure-board text for SwiftUI and UIKit: every letter rolls, flips or flickers into place, played by Core Animation. Swift package `SplitflapKit` (https://github.com/enavermate/SplitflapKit), iOS and iPadOS 15+ and Mac Catalyst 15+, no dependencies. The same board as the React Native library react-native-splitflap.
 
-**Install.** Swift Package Manager: `.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.6.0")`, product `SplitflapKit`.
+**Install.** Swift Package Manager: `.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.7.0")`, product `SplitflapKit`.
 
 **Use (SwiftUI).**
 
@@ -26,6 +26,7 @@ Splitflap(gate)
 - `.splitflapLoading(_:words:every:)` / `loadingWords`, `loadingWordDuration`: your own words in order, 1.2 s each, sending no events
 - `.splitflapStartingText(_:)` / `startingText`: the text the first show turns from
 - `.splitflapScalesFont(_:)` / `adjustsFontForContentSizeCategory`: false ignores Dynamic Type
+- `.textCase(_:)` / `textCase`: SwiftUI's own modifier sets the letters' case; events and VoiceOver keep the text as given
 - `.splitflapFont(_:)`, `.splitflapFont(size:weight:design:)`, `.splitflapColor(_:)`, `.splitflapLetterSpacing(_:)`, `.splitflapTabularDigits(_:)` (on by default)
 - `.splitflapSeed(_:)`, `.splitflapContentKey(_:)`, `.splitflapAnimatesOnAppear(_:)`, `.splitflapReduceMotion(_:)`
 - `.onSplitflapTransitionStart { text in }`, `.onSplitflapTransitionEnd { text, interrupted in }`

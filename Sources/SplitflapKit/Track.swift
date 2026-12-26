@@ -4,6 +4,15 @@ import QuartzCore
 /// Two keyframes this close together are one instantaneous jump (a glyph swap between layers).
 let keyTimeEpsilon = 1e-6
 
+extension CAAnimation {
+    /// A loop outlives the app's stay in the background and its view's stay out of the window: Core
+    /// Animation counts both as its completion and would leave the board standing still.
+    func loops(_ loop: Bool) {
+        repeatCount = loop ? .infinity : 0
+        isRemovedOnCompletion = !loop
+    }
+}
+
 /// One keyframe animation of any property over a plan window, in milliseconds. Key times stay
 /// strictly increasing: a value added at a time already used lands an epsilon later, which Core
 /// Animation plays as an instantaneous jump. A discrete track owns the extra trailing key time Core
@@ -53,7 +62,7 @@ struct Track {
         animation.duration = window / 1000
         animation.beginTime = beginTime
         animation.fillMode = .backwards
-        animation.repeatCount = loop ? .infinity : 0
+        animation.loops(loop)
         layer.add(animation, forKey: "splitflap.\(keyPath)")
     }
 }

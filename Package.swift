@@ -21,5 +21,8 @@ let package = Package(
             dependencies: ["SplitflapPlanner"],
             resources: [.copy("Resources")]
         ),
+        // On a simulator: `xcodebuild test -scheme SplitflapKit-Package -destination 'name=iPhone 17'
+        // CODE_SIGNING_ALLOWED=NO` (the planner's test bundle holds a folder that cannot be signed).
+        .testTarget(name: "SplitflapKitTests", dependencies: ["SplitflapKit"]),
     ]
 )

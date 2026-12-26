@@ -70,13 +70,20 @@ public struct Splitflap: View {
     private let text: String
     @Environment(\.splitflap) private var configuration
     @Environment(\.multilineTextAlignment) private var alignment
+    @Environment(\.textCase) private var textCase
+    @Environment(\.locale) private var locale
 
     public init(_ text: String) {
         self.text = text
     }
 
     public var body: some View {
-        still(Board(text: text, configuration: configuration, startingAnchor: anchor(alignment)))
+        still(
+            Board(
+                text: text, configuration: configuration, startingAnchor: anchor(alignment),
+                textCase: textCase, locale: locale
+            )
+        )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text))
     }
@@ -105,6 +112,8 @@ private struct Board: UIViewRepresentable {
     let text: String
     let configuration: SplitflapConfiguration
     let startingAnchor: CGFloat
+    let textCase: Text.Case?
+    let locale: Locale
 
     func makeUIView(context: Context) -> SplitflapView {
         let view = SplitflapView(frame: .zero)
@@ -128,6 +137,8 @@ private struct Board: UIViewRepresentable {
         let c = configuration
         view.font = c.font
         view.textColor = c.color
+        view.textCase = textCase
+        view.caseLocale = locale
         view.letterSpacing = c.letterSpacing
         view.lineHeight = c.lineHeight
         view.usesTabularDigits = c.usesTabularDigits

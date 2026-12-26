@@ -1,5 +1,6 @@
 #if os(iOS)
 import SplitflapPlanner
+import SwiftUI
 import UIKit
 
 /// How every changed letter of a board moves.
@@ -76,6 +77,7 @@ private let flipPerspective: CGFloat = 220
 private let flapFold = -1.0
 private let scrambleDim: Float = 0.55
 private let scrambleMaxSteps = 2000
+private let hourMs = 3_600_000.0
 private let ellipsis = "…"
 
 private enum Renderer {
@@ -88,6 +90,12 @@ private enum Renderer {
         case .reel, .roll: self = .drum
         }
     }
+}
+
+/// Seconds an app gave, in the milliseconds of a plan. Its own arithmetic may have made them endless or
+/// not a number at all; Core Animation and `Int` take neither.
+private func planMs(_ seconds: TimeInterval) -> Double? {
+    seconds.isFinite ? min(hourMs, max(0, seconds * 1000)) : nil
 }
 
 private func noActions() -> [String: any CAAction] {
@@ -260,6 +268,11 @@ open class SplitflapView: UIView {
 
     /// The font the glyphs are drawn in; scaled with Dynamic Type.
     public var font: UIFont = .systemFont(ofSize: 17) { didSet { styleChanged() } }
+    /// The case the letters are drawn in, as `textCase(_:)` does for a `Text`; nil leaves them as they are.
+    /// The events and VoiceOver keep the text you gave.
+    public var textCase: Text.Case? { didSet { if textCase != oldValue { caseChanged() } } }
+    /// Whose rules the case follows: a Turkish «i» has its own capital.
+    var caseLocale: Locale = .current { didSet { if caseLocale != oldValue { caseChanged() } } }
     /// The glyphs' colour.
     public var textColor: UIColor = .label { didSet { styleChanged() } }
     /// Extra space between glyphs, in points.
@@ -288,6 +301,7 @@ open class SplitflapView: UIView {
     private var plannedContentKey: AnyHashable?
     private var planDirty = true
     private var styleDirty = true
+    private var caseDirty = false
     private var resolvedFont: UIFont = .systemFont(ofSize: 17)
     private var resolvedColor: UIColor = .label
     private var atlas: GlyphAtlas?
@@ -298,6 +312,8 @@ open class SplitflapView: UIView {
     private var generation = 0
     private var inFlight = false
     private var inFlightText: String?
+    /// Loading words start over in a new font or size: nothing began or ended for the app.
+    private var restarting = false
     /// What moves is one of `loadingWords`: it sends no events.
     private var inFlightSilent = false
     /// Where the starting text is held against the new one: its left edge (0), middle or right edge (1).
@@ -369,7 +385,9 @@ open class SplitflapView: UIView {
     private func updateWordTimer() {
         if showsOwnWords, !wasShowingWords { word = 0 }
         wasShowingWords = showsOwnWords
-        let period = loadingWordDuration ?? loadingOwnWordMs / 1000
+        // A run loop takes no timer of less than a frame or of ages.
+        let asked = loadingWordDuration.flatMap(planMs) ?? loadingOwnWordMs
+        let period = asked > 0 ? max(1.0 / 60, asked / 1000) : 0
         guard showsOwnWords, loadingWords.count > 1, window != nil, period > 0 else {
             wordTimer?.invalidate()
             wordTimer = nil
@@ -404,6 +422,19 @@ open class SplitflapView: UIView {
         planDirty = true
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    private func caseChanged() {
+        caseDirty = true
+        styleChanged()
+    }
+
+    private func cased(_ text: String) -> String {
+        switch textCase {
+        case .uppercase: return text.uppercased(with: caseLocale)
+        case .lowercase: return text.lowercased(with: caseLocale)
+        default: return text
+        }
     }
 
     private func styleChanged() {
@@ -463,7 +494,7 @@ open class SplitflapView: UIView {
     }
 
     private func remeasure() {
-        let text = shown
+        let text = cased(shown)
         let glyphs = splitGlyphs(text)
         let mode = resolvedCellWidth
         let key = "\(text)\u{0}\(mode)\u{0}\(resolvedFont.fontName)\u{0}\(resolvedFont.pointSize)\u{0}\(letterSpacing)\u{0}\(lineHeight ?? -1)\u{0}\(usesTabularDigits)"
@@ -506,10 +537,14 @@ open class SplitflapView: UIView {
         lastFrame = frame
 
         planIfNeeded()
+        let recased = caseDirty
+        caseDirty = false
         if let plan = pending {
             pending = nil
             if plan.loop != true, plan.cells.count < textGlyphs.count {
-                showTextInstantly(shown)
+                guard takeOver() else { return }
+                showTextInstantly()
+                finishInstantly(shown)
             } else {
                 play(plan, text: shown, frameMove: plan.fresh == true ? nil : frameMove)
             }
@@ -520,10 +555,23 @@ open class SplitflapView: UIView {
                 planIfNeeded()
                 if let plan = pending {
                     pending = nil
+                    restarting = true
                     play(plan, text: text, frameMove: nil)
+                    restarting = false
                 }
             } else {
-                showTextInstantly(shown)
+                // The letters land where the new font or room puts them; a turn cut short is over.
+                let landed = inFlight && !inFlightSilent
+                inFlight = false
+                inFlightText = nil
+                generation += 1
+                if recased {
+                    // The next turn starts from the letters now on the board.
+                    let now = CACurrentMediaTime() * 1000
+                    board = planTransition(board, TransitionInput(text: cased(shown), now: now, instant: true)).board
+                }
+                showTextInstantly()
+                if landed { finishInstantly(shown) }
             }
         }
         lastWidth = bounds.width
@@ -558,20 +606,21 @@ open class SplitflapView: UIView {
             result = loadingPlan(
                 length, seed: seed,
                 options: LoadingOptions(
-                    now: now, alphabet: alphabet, text: text, wordMs: loadingWordDuration.map { $0 * 1000 },
-                    transition: transition.planner, exactLength: exact
+                    now: now, alphabet: alphabet, text: cased(text), wordMs: loadingWordDuration.flatMap(planMs),
+                    transition: transition.planner, exactLength: exact, capitals: textCase == .uppercase
                 )
             )
         } else {
             result = planTransition(
                 board,
                 TransitionInput(
-                    text: shown, now: now, transition: transition.planner,
-                    duration: duration * 1000, stagger: stagger * 1000, staggerOrder: staggerOrder,
+                    text: cased(shown), now: now, transition: transition.planner,
+                    duration: planMs(duration) ?? defaultDurationMs, stagger: planMs(stagger) ?? defaultStaggerMs,
+                    staggerOrder: staggerOrder,
                     direction: transition.direction, alphabet: alphabet, seed: seed,
                     instant: !animatesOnAppear && firstShow && startingText == nil,
-                    maxTotalStagger: maxTotalStagger.map { $0 * 1000 },
-                    startingText: firstShow ? startingText : nil
+                    maxTotalStagger: maxTotalStagger.flatMap(planMs),
+                    startingText: firstShow ? startingText.map(cased) : nil
                 )
             )
         }
@@ -762,12 +811,18 @@ open class SplitflapView: UIView {
         let text = inFlightText ?? ""
         inFlight = false
         inFlightText = nil
-        if !inFlightSilent { onTransitionEnd?(text, true) }
+        if !inFlightSilent, !restarting { onTransitionEnd?(text, true) }
+    }
+
+    /// Ends what plays; false when the app's handler already laid the board out with a newer text.
+    private func takeOver() -> Bool {
+        let current = generation
+        interruptIfInFlight()
+        return generation == current
     }
 
     /// The text with no motion: Reduce Motion, a style change or a new size.
-    private func showTextInstantly(_ text: String) {
-        interruptIfInFlight()
+    private func showTextInstantly() {
         var glyphs = textGlyphs
         if let visible { glyphs = Array(glyphs.prefix(visible)) + [ellipsis] }
         let atlas = atlas(for: Set(glyphs))
@@ -792,7 +847,6 @@ open class SplitflapView: UIView {
             x += width
         }
         CATransaction.commit()
-        finishInstantly(text)
     }
 
     // MARK: - Drum
@@ -866,7 +920,7 @@ open class SplitflapView: UIView {
         y.duration = window / 1000
         y.beginTime = beginTime
         y.fillMode = .backwards
-        y.repeatCount = loop ? .infinity : 0
+        y.loops(loop)
         layer.add(y, forKey: "splitflap.y")
         if track.valuesRect.count > 1 {
             let rect = CAKeyframeAnimation(keyPath: "contentsRect")
@@ -876,7 +930,7 @@ open class SplitflapView: UIView {
             rect.duration = window / 1000
             rect.beginTime = beginTime
             rect.fillMode = .backwards
-            rect.repeatCount = loop ? .infinity : 0
+            rect.loops(loop)
             layer.add(rect, forKey: "splitflap.rect")
         }
         layer.position = CGPoint(x: layer.position.x, y: track.finalY)
@@ -1154,7 +1208,7 @@ open class SplitflapView: UIView {
         var presented: [Presented] = []
         let fresh = planIn.fresh == true
         if inFlight, atlas != nil, !fresh { presented = capturePresented(for: renderer) }
-        interruptIfInFlight()
+        guard takeOver() else { return }
         generation += 1
 
         var plan = planIn
@@ -1223,7 +1277,7 @@ open class SplitflapView: UIView {
             return startWidths[i] + (targetWidths[i] - startWidths[i]) * CGFloat(p)
         }
 
-        if window > 0 {
+        if window > 0, !loop {
             let current = generation
             CATransaction.setCompletionBlock { [weak self] in
                 MainActor.assumeIsolated {
@@ -1239,7 +1293,6 @@ open class SplitflapView: UIView {
 
         let beginTime = CACurrentMediaTime()
         let sampleCount = min(maxSamples, Int(max(2, ceil(window / 1000 * sampleHz) + 1)))
-        var anyWidthChanges = false
         var finalX: CGFloat = 0
         // A starting text had no frame of its own to move from: it is held by `startingAnchor`, and so
         // is every word after it.
@@ -1255,9 +1308,13 @@ open class SplitflapView: UIView {
         let carried = frameMove != nil && window > 0
         func contentAt(_ t: Double) -> CGFloat { (0..<count).reduce(0) { $0 + widthAt($1, t) } }
         let startContent = carried ? contentAt(0) : 0
-        func offsetAt(_ t: Double) -> CGFloat {
-            guard let move = frameMove, carried else { return 0 }
-            return move.shift - move.anchor * (contentAt(t) - startContent)
+        let sampleTimes = (0..<sampleCount).map { window * Double($0) / Double(sampleCount - 1) }
+        let keyTimes = sampleTimes.indices.map { NSNumber(value: Double($0) / Double(sampleCount - 1)) }
+        // The left edge of the next cell at every sample, once anything before it moves. Added up cell by
+        // cell: summed anew for each of them, a line of hundreds of letters held the main thread.
+        var edges: [CGFloat]?
+        if carried, let move = frameMove {
+            edges = sampleTimes.map { move.shift - move.anchor * (contentAt($0) - startContent) }
         }
 
         for i in 0..<count {
@@ -1268,42 +1325,27 @@ open class SplitflapView: UIView {
 
             cell.overhang = overhang(of: cellPlan.path[cellPlan.land], width: targetWidths[i])
             let widthChanges = loop || startWidths[i] != targetWidths[i]
-            if window > 0, widthChanges || anyWidthChanges || carried {
-                var keyTimes: [NSNumber] = []
-                var boundsValues: [NSValue] = []
-                var xs: [NSNumber] = []
-                for q in 0..<sampleCount {
-                    let t = window * Double(q) / Double(sampleCount - 1)
-                    var x = offsetAt(t)
-                    for j in 0..<i { x += widthAt(j, t) }
-                    keyTimes.append(NSNumber(value: Double(q) / Double(sampleCount - 1)))
-                    boundsValues.append(NSValue(cgRect: cellBounds(width: widthAt(i, t) + cell.overhang, height: height)))
-                    xs.append(NSNumber(value: Double(x)))
+            if window > 0, widthChanges || edges != nil {
+                let widths = sampleTimes.map { widthAt(i, $0) }
+                func animate(_ keyPath: String, _ values: [Any], key: String) {
+                    let animation = CAKeyframeAnimation(keyPath: keyPath)
+                    animation.keyTimes = keyTimes
+                    animation.values = values
+                    animation.calculationMode = .linear
+                    animation.duration = window / 1000
+                    animation.beginTime = beginTime
+                    animation.fillMode = .backwards
+                    animation.loops(loop)
+                    cell.container.add(animation, forKey: key)
                 }
                 if widthChanges {
-                    let animation = CAKeyframeAnimation(keyPath: "bounds")
-                    animation.keyTimes = keyTimes
-                    animation.values = boundsValues
-                    animation.calculationMode = .linear
-                    animation.duration = window / 1000
-                    animation.beginTime = beginTime
-                    animation.fillMode = .backwards
-                    animation.repeatCount = loop ? .infinity : 0
-                    cell.container.add(animation, forKey: "splitflap.bounds")
+                    let bounds = widths.map { NSValue(cgRect: cellBounds(width: $0 + cell.overhang, height: height)) }
+                    animate("bounds", bounds, key: "splitflap.bounds")
                 }
-                if anyWidthChanges || carried {
-                    let animation = CAKeyframeAnimation(keyPath: "position.x")
-                    animation.keyTimes = keyTimes
-                    animation.values = xs
-                    animation.calculationMode = .linear
-                    animation.duration = window / 1000
-                    animation.beginTime = beginTime
-                    animation.fillMode = .backwards
-                    animation.repeatCount = loop ? .infinity : 0
-                    cell.container.add(animation, forKey: "splitflap.x")
-                }
+                if let edges { animate("position.x", edges.map { NSNumber(value: Double($0)) }, key: "splitflap.x") }
+                let before = edges ?? [CGFloat](repeating: finalX, count: sampleCount)
+                edges = zip(before, widths).map { $0 + $1 }
             }
-            anyWidthChanges = anyWidthChanges || widthChanges
             cell.width = targetWidths[i]
             cell.container.bounds = cellBounds(width: targetWidths[i] + cell.overhang, height: height)
             cell.container.position = CGPoint(x: finalX, y: 0)
@@ -1333,7 +1375,7 @@ open class SplitflapView: UIView {
             inFlightText = text
             inFlightSilent = showsOwnWords
             inFlightRenderer = renderer
-            onTransitionStart?(text)
+            if !inFlightSilent, !restarting { onTransitionStart?(text) }
         } else {
             finishInstantly(text)
         }

@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/enavermate/SplitflapKit/compare/0.6.0...0.7.0) — 2026-12-26
+
+### Added
+
+- `.textCase(_:)` around a `Splitflap` or a `SplitflapText`, and `textCase` on `SplitflapView`: the
+  letters are drawn in that case, by the rules of the environment's locale. The starting text and the
+  loading words follow it too. Events and VoiceOver keep the text you gave. A board under a
+  `.textCase(_:)`, as in the header of a `List`, will now follow it
+
+### Fixed
+
+- Loading words go on after the app was in the background or the view was out of the window, behind
+  another screen for one; they used to stand still
+- A duration, a stagger or a pace that is infinite or not a number falls back to the default instead of
+  crashing the app
+- A new text given from `onTransitionEnd` of an interrupted turn is the one the board turns to
+- A new font, colour or width no longer reports a transition; a turn it cuts short reports its end
+- Setting up the turn of a long line takes time by its length, no longer by the square of it
+- Letters hundreds of points tall never need an image larger than a layer can show
+- Your own `loadingWords` send no `onTransitionStart`, as documented
+
 ## [0.6.0](https://github.com/enavermate/SplitflapKit/compare/0.5.3...0.6.0) — 2026-12-25
 
 ### Added
