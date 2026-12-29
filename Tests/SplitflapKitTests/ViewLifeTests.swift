@@ -568,5 +568,107 @@ final class ViewLifeTests: XCTestCase {
         XCTAssertEqual(boards(host.view).map(\.textCase), [nil])
         XCTAssertEqual(ends.count, 2)
     }
+
+    /// How far above the bottom the letter in each half of a view stands, in points.
+    private func feet(_ view: UIView) -> [CGFloat] {
+        let (width, bytes) = picture(view)
+        guard width > 0 else { return [] }
+        // A bitmap context counts up from the bottom, so the picture is upside down: feet come first.
+        var first: [Int?] = [nil, nil]
+        for i in stride(from: 3, to: bytes.count, by: 4) where bytes[i] > 128 {
+            let pixel = i / 4, half = pixel % width < width / 2 ? 0 : 1
+            if first[half] == nil { first[half] = pixel / width }
+        }
+        return first.map { CGFloat($0 ?? -2) / 2 }
+    }
+
+    func testSwiftUIBaseline() async {
+        struct Row: View {
+            let size: CGFloat, line: CGFloat?, alignment: VerticalAlignment, width: CGFloat
+            var body: some View {
+                HStack(alignment: alignment, spacing: 0) {
+                    Splitflap("H").splitflapFont(size: size).splitflap { $0.lineHeight = line }
+                        .splitflapAnimatesOnAppear(false)
+                        .frame(width: width)
+                    Text("H").font(.system(size: 17)).frame(width: width)
+                }
+                .foregroundColor(.black)
+            }
+        }
+        for alignment in [VerticalAlignment.firstTextBaseline, .lastTextBaseline] {
+            for size in [12, 17, 40] as [CGFloat] {
+                for line in [nil, size * 2] as [CGFloat?] {
+                    let host = UIHostingController(rootView: Row(size: size, line: line, alignment: alignment, width: 60))
+                    host.view.backgroundColor = .clear
+                    window.rootViewController = host
+                    host.view.frame.size = CGSize(width: 120, height: 200)
+                    host.view.layoutIfNeeded()
+                    await wait(0.05)
+                    let feet = feet(host.view)
+                    XCTAssertGreaterThan(feet.min() ?? -1, 0, "both are drawn")
+                    XCTAssertEqual(feet[0], feet[1], accuracy: 0.5, "\(size), line \(line ?? 0)")
+                }
+            }
+        }
+    }
+
+    func testAutoLayoutBaseline() async {
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: 120, height: 200))
+        root.addSubview(box)
+        let view = SplitflapView(text: "H")
+        view.animatesOnAppear = false
+        view.textColor = .black
+        view.font = .systemFont(ofSize: 17)
+        let label = UILabel()
+        label.text = "H"
+        label.textColor = .black
+        label.font = .systemFont(ofSize: 40)
+        for (item, x) in [(view, 0), (label, 60)] as [(UIView, CGFloat)] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(item)
+            item.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: x).isActive = true
+        }
+        label.topAnchor.constraint(equalTo: box.topAnchor, constant: 60).isActive = true
+        let first = view.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor)
+        first.isActive = true
+        func check(_ message: String) {
+            box.layoutIfNeeded()
+            let feet = feet(box)
+            XCTAssertGreaterThan(feet.min() ?? -1, 0, "both are drawn")
+            XCTAssertEqual(feet[0], feet[1], accuracy: 0.5, message)
+        }
+        check("at first")
+        view.font = .systemFont(ofSize: 30)
+        check("a new font")
+        view.lineHeight = 60
+        check("a taller line")
+        view.adjustsFontForContentSizeCategory = false
+        view.lineHeight = nil
+        check("and back")
+        first.isActive = false
+        view.lastBaselineAnchor.constraint(equalTo: label.lastBaselineAnchor).isActive = true
+        check("the last baseline")
+    }
+
+    /// Longer than the planner counts it, a loop would stand still at every seam, and the text would land
+    /// from a word that is not on screen.
+    func testALoadingLoopHasNoPause() async {
+        func durations(_ layer: CALayer) -> [TimeInterval] {
+            (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0)?.duration }
+                + (layer.sublayers ?? []).flatMap(durations) + (layer.mask.map(durations) ?? [])
+        }
+        for transition in [.reel(), .roll(), .flip(surface: .white), .scramble] as [SplitflapViewTransition] {
+            let view = board("") {
+                $0.transition = transition
+                $0.loadingLength = .cells(3)
+                $0.loadingWordDuration = 0.15
+                $0.isLoading = true
+            }
+            await wait(0.05)
+            let all = durations(view.layer)
+            XCTAssertFalse(all.isEmpty)
+            for duration in all { XCTAssertEqual(duration, 8 * 0.15, accuracy: 0.001, "\(transition)") }
+        }
+    }
 }
 #endif

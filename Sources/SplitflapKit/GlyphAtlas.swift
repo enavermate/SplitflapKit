@@ -130,8 +130,7 @@ final class GlyphAtlas {
         // Letters hundreds of points tall are drawn coarser rather than in an image no layer can show.
         let scale = min(scale, Self.maxPixels / max(imageSize.width, imageSize.height))
         self.scale = scale
-        // A glyph sits in the middle of a line height taller than the font.
-        let topOffset = tileHeight > font.lineHeight ? (tileHeight - font.lineHeight) / 2 : 0
+        let topOffset = Measure.topOffset(font, lineHeight: tileHeight)
 
         var rects: [String: CGRect] = [:]
         var glyphsByRect: [(CGRect, String)] = []

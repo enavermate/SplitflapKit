@@ -441,6 +441,7 @@ open class SplitflapView: UIView {
         styleDirty = true
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+        placeBaseline()
     }
 
     @available(iOS, deprecated: 17.0)
@@ -519,6 +520,40 @@ open class SplitflapView: UIView {
     open override func sizeThatFits(_ size: CGSize) -> CGSize {
         intrinsicContentSize
     }
+
+    /// A line of no height where the letters stand: Auto Layout takes a baseline only from a view.
+    /// Made when something first aligns to it.
+    private lazy var baselineView: UIView = {
+        let view = UIView()
+        view.isHidden = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        let top = view.topAnchor.constraint(equalTo: topAnchor)
+        baselineOffset = top
+        NSLayoutConstraint.activate([
+            top,
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.widthAnchor.constraint(equalToConstant: 0),
+            view.heightAnchor.constraint(equalToConstant: 0),
+        ])
+        return view
+    }()
+    private var baselineOffset: NSLayoutConstraint?
+
+    private func placeBaseline() {
+        guard let baselineOffset else { return }
+        if styleDirty { resolveStyle() }
+        let offset = Measure.baseline(resolvedFont, letterSpacing: letterSpacing, lineHeight: lineHeight)
+        if baselineOffset.constant != offset { baselineOffset.constant = offset }
+    }
+
+    open override var forFirstBaselineLayout: UIView {
+        let view = baselineView
+        placeBaseline()
+        return view
+    }
+
+    open override var forLastBaselineLayout: UIView { forFirstBaselineLayout }
 
     open override func layoutSubviews() {
         super.layoutSubviews()
@@ -1228,7 +1263,9 @@ open class SplitflapView: UIView {
         let loop = plan.loop ?? false
 
         var window = reducesMotion ? 0 : plan.totalMs
-        if window > 0 {
+        // A loop is as long as the planner counts it: with the width's extra time it would stand still
+        // at every seam, and the text would land from a word that is not on screen.
+        if window > 0, !loop {
             for cellPlan in plan.cells { window = max(window, cellPlan.delayMs + cellPlan.durationMs * widthWindow) }
         }
 

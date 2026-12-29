@@ -89,14 +89,28 @@ enum Measure {
         letterSpacing == 0 ? [.font: font] : [.font: font, .kern: letterSpacing]
     }
 
+    /// The height of a board: a reference glyph keeps it stable across texts and defined for an empty one.
+    static func lineHeight(_ font: UIFont, letterSpacing: CGFloat) -> CGFloat {
+        ceil(("H" as NSString).size(withAttributes: textAttributes(font, letterSpacing: letterSpacing)).height)
+    }
+
+    /// Where a glyph's own line starts in the board's: in the middle of one taller than the font.
+    static func topOffset(_ font: UIFont, lineHeight: CGFloat) -> CGFloat {
+        max(0, (lineHeight - font.lineHeight) / 2)
+    }
+
+    /// How far below the board's top its letters stand.
+    static func baseline(_ font: UIFont, letterSpacing: CGFloat, lineHeight: CGFloat?) -> CGFloat {
+        topOffset(font, lineHeight: lineHeight ?? self.lineHeight(font, letterSpacing: letterSpacing)) + font.ascender
+    }
+
     static func measure(
         glyphs: [String], text: String, mode: CellMode,
         font: UIFont, letterSpacing: CGFloat, lineHeight: CGFloat?, scale: CGFloat
     ) -> Measured {
         let attributes = textAttributes(font, letterSpacing: letterSpacing)
         var measured = Measured()
-        // A reference glyph keeps the line height stable across texts and defined for an empty one.
-        measured.lineHeight = lineHeight ?? ceil(("H" as NSString).size(withAttributes: attributes).height)
+        measured.lineHeight = lineHeight ?? self.lineHeight(font, letterSpacing: letterSpacing)
         switch mode {
         case .natural, .text:
             measured.cellWidths = placed(glyphs, attributes, scale: scale)

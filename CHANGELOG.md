@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.1](https://github.com/enavermate/SplitflapKit/compare/0.7.0...0.7.1) — 2026-12-29
+
+### Fixed
+
+- A `Splitflap` stands on the line of the text beside it: in an `HStack(alignment: .firstTextBaseline)`
+  its letters stood 16 pt too low at the body size. `lastTextBaseline` and, in UIKit,
+  `firstBaselineAnchor` and `lastBaselineAnchor` of a `SplitflapView` count from its letters too. An
+  `alignmentGuide` you added to make up for it is no longer needed
+- Random loading words turn without a pause: they stood still for a moment at the end of every eighth
+  word, and after that the real text could land from a letter that was not on screen
+
 ## [0.7.0](https://github.com/enavermate/SplitflapKit/compare/0.6.0...0.7.0) — 2026-12-26
 
 ### Added

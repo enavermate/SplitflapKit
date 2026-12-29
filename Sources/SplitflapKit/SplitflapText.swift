@@ -85,10 +85,7 @@ public struct SplitflapText<Label: View>: View {
     }
 
     private var font: UIFont {
-        SplitflapView.drawnFont(
-            configuration.font, tabularDigits: configuration.usesTabularDigits, scales: configuration.scalesFont,
-            for: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
-        )
+        configuration.drawnFont(at: sizeCategory)
     }
 
     private var overlayAlignment: Alignment {

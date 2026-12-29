@@ -34,6 +34,14 @@ public struct SplitflapConfiguration {
     public var onTransitionEnd: ((String, Bool) -> Void)?
 
     public init() {}
+
+    /// The font the letters are drawn in at that text size.
+    @MainActor func drawnFont(at size: ContentSizeCategory) -> UIFont {
+        SplitflapView.drawnFont(
+            font, tabularDigits: usesTabularDigits, scales: scalesFont,
+            for: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        )
+    }
 }
 
 private struct SplitflapConfigurationKey: EnvironmentKey {
@@ -72,6 +80,7 @@ public struct Splitflap: View {
     @Environment(\.multilineTextAlignment) private var alignment
     @Environment(\.textCase) private var textCase
     @Environment(\.locale) private var locale
+    @Environment(\.sizeCategory) private var sizeCategory
 
     public init(_ text: String) {
         self.text = text
@@ -86,6 +95,16 @@ public struct Splitflap: View {
         )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text))
+            // SwiftUI takes the top of a UIKit view for the line its text stands on.
+            .alignmentGuide(.firstTextBaseline) { _ in baseline }
+            .alignmentGuide(.lastTextBaseline) { _ in baseline }
+    }
+
+    private var baseline: CGFloat {
+        Measure.baseline(
+            configuration.drawnFont(at: sizeCategory),
+            letterSpacing: configuration.letterSpacing, lineHeight: configuration.lineHeight
+        )
     }
 }
 
