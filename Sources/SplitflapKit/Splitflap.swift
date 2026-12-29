@@ -96,8 +96,9 @@ public struct Splitflap: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text))
             // SwiftUI takes the top of a UIKit view for the line its text stands on.
-            .alignmentGuide(.firstTextBaseline) { _ in baseline }
-            .alignmentGuide(.lastTextBaseline) { _ in baseline }
+            // Captured as a number: in Xcode 16.4 the closure may not read a main actor's property.
+            .alignmentGuide(.firstTextBaseline) { [baseline] _ in baseline }
+            .alignmentGuide(.lastTextBaseline) { [baseline] _ in baseline }
     }
 
     private var baseline: CGFloat {

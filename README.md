@@ -53,7 +53,7 @@ https://github.com/enavermate/SplitflapKit
 or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.7.1")
+.package(url: "https://github.com/enavermate/SplitflapKit", from: "0.7.2")
 ```
 
 iOS and iPadOS 15 or later, and Mac Catalyst 15 or later.

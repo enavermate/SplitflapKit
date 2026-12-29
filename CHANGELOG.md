@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/enavermate/SplitflapKit/compare/0.7.1...0.7.2) — 2026-12-29
+
+### Fixed
+
+- The package builds in Xcode 16.4 again: 0.7.1 stopped there with "main actor-isolated property
+  'baseline' can not be referenced from a Sendable closure"
+
 ## [0.7.1](https://github.com/enavermate/SplitflapKit/compare/0.7.0...0.7.1) — 2026-12-29
 
 ### Fixed
